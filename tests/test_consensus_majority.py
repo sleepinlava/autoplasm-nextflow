@@ -60,5 +60,32 @@ class MajorityTests(unittest.TestCase):
         patterns = [(0,1,1,0), (1,0,0,0)]
         self.assertEqual(self.run_calls(patterns, active=('genomad','platon','plasme')), [True,False])
 
+    def test_expected_tools_pin_denominator_when_output_missing(self):
+        # All four tools configured; plasx output never arrives. The missing
+        # tool stays in the denominator (4), so three remaining tools must
+        # agree and genomad plus one other is not enough.
+        patterns = [(1,1,1,0), (1,1,0,0), (0,1,1,1)]
+        self.assertEqual(
+            self.run_calls(patterns, active=('genomad','platon','plasme'),
+                           options=('--expected-tools','genomad,platon,plasme,plasx')),
+            [True,False,False])
+
+    def test_expected_tools_prevent_single_tool_demotion(self):
+        # Only geNomad output present but all four configured: no silent
+        # demotion to single_tool, geNomad alone cannot select.
+        patterns = [(1,0,0,0)]
+        self.assertEqual(
+            self.run_calls(patterns, active=('genomad',),
+                           options=('--expected-tools','genomad,platon,plasme,plasx')),
+            [False])
+
+    def test_expected_tools_rejects_unknown_tool(self):
+        self.run_calls([(1,0,0,0)], options=('--expected-tools','genomad,bogus'),
+                       error="--expected-tools: unknown tool")
+
+    def test_expected_tools_requires_genomad(self):
+        self.run_calls([(1,0,0,0)], options=('--expected-tools','platon,plasme'),
+                       error="genomad is mandatory")
+
 if __name__ == '__main__':
     unittest.main()

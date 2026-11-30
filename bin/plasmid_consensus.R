@@ -2,6 +2,10 @@
 # Candidate selection with explicit positive, negative and unknown evidence.
 # Legacy consensus filenames are retained; the default is geNomad single_tool.
 # Unknown tools are not conflicts. Voting uses the configured active-tool denominator.
+# --expected-tools pins the configured tool set: a configured tool whose
+# predictions never arrived (e.g. its process failed) stays active with every
+# contig "unknown" — never a positive or negative vote, and the denominator
+# is not silently reduced.
 suppressPackageStartupMessages({
   library(Biostrings)
   library(data.table)
@@ -288,6 +292,7 @@ main <- function() {
     genomad_summary = list(mode = "single", required = TRUE, default = NULL),
     extra = list(mode = "multi", append = TRUE, default = character(0)),
     method = list(mode = "single", default = "single_tool"),
+    expected_tools = list(mode = "single", default = ""),
     weights = list(mode = "single", default = DEFAULT_WEIGHTS),
     sample_id = list(mode = "single", default = ""),
     include_all_contigs = list(mode = "single", default = "false"),
@@ -330,6 +335,23 @@ main <- function() {
     }
     sources[[tool]] <- extra
     calls[[tool]] <- if (tool == "plasx") parse_plasx(extra) else parse_generic_predictions(extra, tool)
+  }
+
+  # Pin the configured tool set: missing predictions stay active as unknown,
+  # so a failed tool run never shrinks the voting denominator.
+  expected_tools <- unique(trimws(strsplit(args$expected_tools, ",", fixed = TRUE)[[1L]]))
+  expected_tools <- expected_tools[nzchar(expected_tools)]
+  invalid_expected <- setdiff(expected_tools, ENSEMBLE_TOOLS)
+  if (length(invalid_expected) > 0L)
+    die(sprintf("argument --expected-tools: unknown tool %s (choose from %s)",
+                py_repr(invalid_expected[1L]), paste(ENSEMBLE_TOOLS, collapse = ", ")))
+  if (length(expected_tools) > 0L && !("genomad" %in% expected_tools))
+    die("argument --expected-tools: genomad is mandatory and must be listed")
+  for (tool in setdiff(expected_tools, names(calls))) {
+    cat(paste0("warning: configured tool ", tool, " produced no predictions; ",
+               "recorded as unknown with the active-tool denominator unchanged\n"),
+        file = stderr())
+    calls[[tool]] <- empty_calls()
   }
 
   for (tool in names(calls)) {

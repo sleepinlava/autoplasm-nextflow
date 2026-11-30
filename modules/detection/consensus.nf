@@ -3,7 +3,11 @@
  * by bin/plasmid_consensus.R). Merges per-contig calls
  * from geNomad and the enabled optional tools with the configured strategy;
  * the consensus table carries plasmidEC-style per-tool ensemble columns.
+ * The configured tool list is passed as --expected-tools so a tool whose
+ * output never arrives keeps the voting denominator fixed (unknown votes).
  */
+include { selectedTools } from '../../lib/tool_selection'
+
 process PLASMID_CONSENSUS {
     tag { meta.id }
     label 'process_low'
@@ -27,6 +31,7 @@ process PLASMID_CONSENSUS {
     script:
     def extras_args = extras ? (extras in List ? extras.collect { it.toString() } : [extras.toString()]).collect { "--extra ${it}" }.join(' ') : ''
     def domain_args = meta.analysis_entity == 'gplas_graph_node' ? '--include-all-contigs true' : ''
+    def expected_tools = selectedTools(params.plasmid_detection_tools).join(',')
     """
     cp -- "\${BASH_SOURCE[0]}" '${meta.id}.PLASMID_CONSENSUS.task_command.sh'
     plasmid_consensus.R \\
@@ -34,6 +39,7 @@ process PLASMID_CONSENSUS {
         --genomad-summary ${genomad_summary} \\
         ${extras_args} \\
         --method ${params.consensus_method} \\
+        --expected-tools "${expected_tools}" \\
         --weights "${params.consensus_weights}" \\
         ${domain_args} \\
         --sample-id ${meta.id} \\
