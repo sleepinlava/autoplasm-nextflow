@@ -109,7 +109,7 @@ class StatisticsIdentityTests(unittest.TestCase):
                 rows = self.rows(output)
                 self.assertEqual({row["contig_id"] for row in rows}, set(features))
                 normalized = {features.index(row["contig_id"]):
-                              {k: v for k, v in row.items() if k != "contig_id"} for row in rows}
+                              {k: v for k, v in row.items() if k not in ("contig_id", "input_table_md5")} for row in rows}
                 if baseline is None:
                     baseline = normalized
                 else:

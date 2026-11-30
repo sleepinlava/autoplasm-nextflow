@@ -161,8 +161,15 @@ workflow ILLUMINA {
             ch_fastqc_clean = FASTQC_CLEAN.out.zip
         }
         SHORT_READ_MULTIQC_INPUTS(FASTP.out.json, ch_fastqc_raw, ch_fastqc_clean, params.run_fastqc)
+        // MultiQC aggregates the whole cohort; its provenance record must carry
+        // the full sample domain so REPORT can validate it as a cohort command.
+        def sheetRows = new File(params.samplesheet).readLines()
+        def sheetHeader = sheetRows[0].split('\t') as List
+        def sampleColumn = sheetHeader.indexOf('sample_id')
+        def cohortSamples = sheetRows.drop(1).findAll { it.trim() }
+            .collect { it.split('\t', -1)[sampleColumn] }
         MULTIQC(SHORT_READ_MULTIQC_INPUTS.out.files.map { files ->
-            tuple([id: 'multiqc_illumina'], files, [], [], [], [])
+            tuple([id: 'multiqc_illumina', cohort: true, cohort_samples: cohortSamples], files, [], [], [], [])
         })
         ch_report_events = ch_report_events.mix(reportEvidence([channels: MULTIQC.out], '01_qc', 'MULTIQC'))
     }

@@ -142,7 +142,7 @@ def predictions(graph, consensus, output, sample_id, classified_sample_id, asses
             raise ValueError('Unexpected or duplicate classified graph node: ' + cid)
         if row['sample_id'] != classified_sample_id:
             raise ValueError('Graph-node consensus belongs to another sample')
-        if row['plasmid_call'] not in ['plasmid', 'chromosome']:
+        if row['plasmid_call'] not in ['plasmid', 'chromosome', 'not_selected']:
             raise ValueError('Unassessed graph node cannot become a chromosome decision')
         if row['length'] != str(expected[cid]['length']):
             raise ValueError('Classified graph-node length differs from source: ' + cid)

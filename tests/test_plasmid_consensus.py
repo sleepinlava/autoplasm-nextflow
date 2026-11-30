@@ -63,7 +63,7 @@ class PlasmidConsensusTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 with predictions.open() as fh:
                     rows = list(csv.DictReader(fh, delimiter="\t"))
-                self.assertEqual(rows[0]["classification"], "chromosome")
+                self.assertEqual(rows[0]["classification"], "not_called_plasmid")
 
     def test_near_matches_and_unknown_labels_fail_with_context(self):
         for value in ("10", "plasmid-like", "unknown", "unclassified", ""):
@@ -116,7 +116,7 @@ class PlasmidConsensusTests(unittest.TestCase):
         self.assertEqual(out_fasta.read_text(), "")
         with consensus.open() as fh:
             rows = list(csv.DictReader(fh, delimiter="\t"))
-        self.assertEqual(rows[0]["plasmid_call"], "chromosome")
+        self.assertEqual(rows[0]["plasmid_call"], "not_selected")
 
     def test_unknown_cli_classification_fails_with_file_and_line(self):
         assembly = self.root / "assembly.fasta"
@@ -207,7 +207,7 @@ class PlasmidConsensusTests(unittest.TestCase):
                     extra.write_text(content)
                 result = self.run_script(
                     "--assembly", assembly, "--genomad-summary", summary,
-                    "--extra", extra, "--weights", "genomad:0.4,platon:0.6",
+                    "--extra", extra, "--method", "weighted_vote", "--weights", "genomad:0.4,platon:0.6",
                     "--out-fasta", self.root / "out.fa",
                     "--out-predictions", self.root / "pred.tsv",
                     "--out-consensus", self.root / "cons.tsv",
@@ -227,7 +227,7 @@ class PlasmidConsensusTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         row = rows[0]
         self.assertEqual(row["genomad"], "plasmid")
-        self.assertEqual(row["plasme"], "chromosome")
+        self.assertEqual(row["plasme"], "not_called_plasmid")
         self.assertEqual(row["platon"], "plasmid")
         self.assertEqual(row["plasmid_count"], "2")
         # 3 active tools, 2 plasmid calls -> majority plasmid
@@ -243,7 +243,7 @@ class PlasmidConsensusTests(unittest.TestCase):
         )
         row = rows[0]
         # weighted share 0.2 < 0.5 -> chromosome, but 2/3 majority -> plasmid
-        self.assertEqual(row["plasmid_call"], "chromosome")
+        self.assertEqual(row["plasmid_call"], "not_selected")
         self.assertEqual(row["combined_prediction"], "plasmid")
         self.assertEqual(row["plasmid_count"], "2")
         self.assertEqual((self.root / "plasmids.fasta").read_text(), "")
@@ -256,7 +256,7 @@ class PlasmidConsensusTests(unittest.TestCase):
         )
         row = rows[0]
         for tool in ("plasme", "plasx", "platon"):
-            self.assertEqual(row[tool], "NA")
+            self.assertEqual(row[tool], "not_evaluated")
         self.assertEqual(row["genomad"], "plasmid")
         self.assertEqual(row["plasmid_count"], "1")
         self.assertEqual(row["combined_prediction"], "plasmid")
@@ -267,7 +267,7 @@ class PlasmidConsensusTests(unittest.TestCase):
                          ["contig_id", "sample_id", "plasmid_call", "supporting_tools",
                           "conflicting_tools", "consensus_method", "length", "gc_content",
                           "plasmid_count", "combined_prediction",
-                          "genomad", "plasme", "plasx", "platon"])
+                          "genomad", "plasme", "plasx", "platon", "requested_method", "active_tools", "evidence_status", "unknown_tools"])
 
 
 if __name__ == "__main__":

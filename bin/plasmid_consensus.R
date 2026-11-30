@@ -1,23 +1,7 @@
 #!/usr/bin/env Rscript
-# Build consensus plasmid calls across detection tools.
-#
-# Pipeline step ``plasmid_consensus``. Strategies: intersection,
-# majority_vote, weighted_vote (default), single_tool (primary tool = geNomad).
-#
-# geNomad is mandatory; additional tool outputs are passed via repeated
-# ``--extra`` arguments and are identified by filename pattern:
-# ``*.plasme.tsv``, ``*.plasx.tsv``, ``*.platon.tsv``.
-#
-# The consensus table follows the plasmidEC ensemble schema
-# (github.com/lisavader/plasmidEC, maintained at gitlab.com/mmb-umcu/plasmidEC):
-# one row per contig, one fixed column per detection tool
-# (genomad/plasme/plasx/platon) holding that tool's call
-# (``plasmid``/``chromosome``/``NA`` when the tool is disabled), plus
-# ``plasmid_count`` (number of tools calling the contig a plasmid) and
-# ``combined_prediction`` (plain majority vote). The ``plasmid_call`` column
-# keeps the configured consensus strategy (e.g. weighted_vote) and decides
-# which contigs are written to the output FASTA.
-
+# Candidate selection with explicit positive, negative and unknown evidence.
+# Legacy consensus filenames are retained; the default is geNomad single_tool.
+# Unknown tools are not conflicts. Voting uses the configured active-tool denominator.
 suppressPackageStartupMessages({
   library(Biostrings)
   library(data.table)
@@ -140,7 +124,7 @@ to_score <- function(x) {
   if (is.na(v)) 1.0 else v
 }
 
-empty_calls <- function() list(score = list(), is_plasmid = list())
+empty_calls <- function() list(score = list(), is_plasmid = list(), raw_class = list())
 
 # PlasX emits every contig with a probability, not a positive-only collection.
 # Fixed upstream README recommends score > 0.5; equality is not positive.
@@ -197,6 +181,7 @@ parse_generic_predictions <- function(path, tool_id) {
     }
     out$score[[cid]] <- score
     out$is_plasmid[[cid]] <- is_plasmid
+    out$raw_class[[cid]] <- if (!is.null(class_col)) as.character(dt[[class_col]][i]) else "plasmid"
   }
   out
 }
@@ -302,7 +287,7 @@ main <- function() {
     assembly = list(mode = "single", required = TRUE, default = NULL),
     genomad_summary = list(mode = "single", required = TRUE, default = NULL),
     extra = list(mode = "multi", append = TRUE, default = character(0)),
-    method = list(mode = "single", default = "weighted_vote"),
+    method = list(mode = "single", default = "single_tool"),
     weights = list(mode = "single", default = DEFAULT_WEIGHTS),
     sample_id = list(mode = "single", default = ""),
     include_all_contigs = list(mode = "single", default = "false"),
@@ -380,16 +365,25 @@ main <- function() {
       pred_rows[[length(pred_rows) + 1L]] <- c(
         cid, args$sample_id, tool,
         sprintf(if (tool == "plasx") "%.17g" else "%.4g", sc[[cid]]),
-        if (isTRUE(calls[[tool]]$is_plasmid[[cid]])) "plasmid" else "chromosome",
-        fmt_len(info), fmt_gc(info)
+        if (isTRUE(calls[[tool]]$is_plasmid[[cid]])) "plasmid" else "not_called_plasmid",
+        fmt_len(info), fmt_gc(info),
+        if (!is.null(calls[[tool]]$raw_class[[cid]])) calls[[tool]]$raw_class[[cid]] else if (isTRUE(calls[[tool]]$is_plasmid[[cid]])) "plasmid" else "not_called_plasmid"
       )
     }
   }
   pred_df <- rows_to_df(pred_rows, c("contig_id", "sample_id", "tool_id", "plasmid_score",
-                                     "classification", "length", "gc_content"))
+                                     "classification", "length", "gc_content", "source_classification"))
   write_tsv(pred_df, args$out_predictions)
 
   n_active <- length(active)
+  requested_method <- method
+  if (n_active == 1L) method <- "single_tool"
+  tool_state <- function(tool, cid) {
+    if (!tool %in% active) return("not_evaluated")
+    pm <- calls[[tool]]$is_plasmid
+    if (!cid %in% names(pm)) return("unknown")
+    if (isTRUE(pm[[cid]])) "plasmid" else "not_called_plasmid"
+  }
 
   cons_rows <- list()
   n_plasmid <- 0L
@@ -398,7 +392,9 @@ main <- function() {
     conflicting <- character(0)
     for (t in active) {
       pm <- calls[[t]]$is_plasmid
-      if (cid %in% names(pm) && isTRUE(pm[[cid]])) supporting <- c(supporting, t) else conflicting <- c(conflicting, t)
+      if (cid %in% names(pm)) {
+        if (isTRUE(pm[[cid]])) supporting <- c(supporting, t) else conflicting <- c(conflicting, t)
+      }
     }
     if (method == "intersection") {
       call <- length(supporting) == n_active
@@ -413,30 +409,24 @@ main <- function() {
     }
     if (call) n_plasmid <- n_plasmid + 1L
     info <- contig_info[[cid]]
-    # plasmidEC-style ensemble cells: every active tool reports either
-    # "plasmid" or "chromosome" (for positive-only outputs such as
-    # geNomad/Platon, absence of a call is a chromosome call);
-    # disabled tools keep "NA".
-    ensemble <- vapply(ENSEMBLE_TOOLS, function(t) {
-      if (!(t %in% names(calls))) return("NA")
-      pm <- calls[[t]]$is_plasmid
-      if (cid %in% names(pm) && isTRUE(pm[[cid]])) "plasmid" else "chromosome"
-    }, character(1))
+    ensemble <- vapply(ENSEMBLE_TOOLS, function(t) tool_state(t, cid), character(1))
+    evidence_status <- if (length(supporting) && length(conflicting)) "tool_disagreement" else if (length(supporting) > 1L) "multiple_tool_support" else if (length(supporting) == 1L) "single_tool_support" else "insufficient_support"
     cons_rows[[length(cons_rows) + 1L]] <- c(
       cid, args$sample_id,
-      if (call) "plasmid" else "chromosome",
+      if (call) "plasmid" else "not_selected",
       paste(supporting, collapse = ";"),
       paste(conflicting, collapse = ";"),
       method,
       fmt_len(info), fmt_gc(info),
       as.character(length(supporting)),
-      if (length(supporting) > n_active / 2) "plasmid" else "chromosome",
-      ensemble
+      if (length(supporting) > n_active / 2) "plasmid" else "not_selected",
+      ensemble, requested_method, paste(active, collapse = ";"), evidence_status,
+      paste(active[vapply(active, function(t) tool_state(t, cid) == "unknown", logical(1))], collapse = ";")
     )
   }
   cons_df <- rows_to_df(cons_rows, c("contig_id", "sample_id", "plasmid_call", "supporting_tools",
                                      "conflicting_tools", "consensus_method", "length", "gc_content",
-                                     "plasmid_count", "combined_prediction", ENSEMBLE_TOOLS))
+                                     "plasmid_count", "combined_prediction", ENSEMBLE_TOOLS, "requested_method", "active_tools", "evidence_status", "unknown_tools"))
   write_tsv(cons_df, args$out_consensus)
 
   keep <- unique(cons_df$contig_id[cons_df$plasmid_call == "plasmid"])

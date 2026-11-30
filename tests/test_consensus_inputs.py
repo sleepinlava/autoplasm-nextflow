@@ -47,7 +47,7 @@ class ConsensusInputTests(unittest.TestCase):
             with outputs[2].open() as stream:
                 reader = csv.DictReader(stream, delimiter='\t')
                 rows = list(reader)
-                self.assertEqual(reader.fieldnames[-4:], ['genomad', 'plasme', 'plasx', 'platon'])
+                self.assertEqual(reader.fieldnames[10:14], ['genomad', 'plasme', 'plasx', 'platon'])
                 self.assertNotIn('scapp', reader.fieldnames)
             return outputs[0].read_text(), rows
 
@@ -97,11 +97,11 @@ class ConsensusInputTests(unittest.TestCase):
                 self.assertEqual(graph_fasta, original_fasta)
                 self.assertEqual(graph_rows[0], original_rows[0])
                 self.assertEqual(graph_rows[1]['contig_id'], 'p2')
-                self.assertEqual(graph_rows[1]['plasmid_call'], 'chromosome')
+                self.assertEqual(graph_rows[1]['plasmid_call'], 'not_selected')
                 self.assertEqual(graph_rows[1]['plasmid_count'], '0')
                 self.assertEqual(graph_rows[1]['supporting_tools'], '')
-                self.assertEqual(graph_rows[1]['genomad'], 'chromosome')
-                self.assertEqual(graph_rows[1]['plasx'], 'NA')
+                self.assertEqual(graph_rows[1]['genomad'], 'unknown')
+                self.assertEqual(graph_rows[1]['plasx'], 'not_evaluated')
 
     def test_invalid_graph_domain_option_fails_before_outputs(self):
         self.run_case(include_all='unassessed', error='--include-all-contigs must be true or false')

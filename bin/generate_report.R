@@ -225,7 +225,7 @@ for (sid in expected) {
   structure <- read_tsv(paths[["structure"]], c("sample_id", "plasmid_id", "is_circular"))
   if (any(consensus$sample_id != sid) || any(structure$sample_id != sid))
     die(paste0(sid, ": report table sample identity mismatch"))
-  if (any(!consensus$plasmid_call %in% c("plasmid", "chromosome")))
+  if (any(!consensus$plasmid_call %in% c("plasmid", "chromosome", "not_selected")))
     die(paste0(sid, ": invalid consensus call"))
   if (anyDuplicated(consensus$contig_id) || anyDuplicated(structure$plasmid_id) ||
       any(!nzchar(consensus$contig_id)) || any(!nzchar(structure$plasmid_id)))
@@ -261,9 +261,12 @@ lines <- c(
   sprintf("- Date: %s", Sys.Date()),
   sprintf("- Samples: %d", length(samples)),
   "",
-  "## Plasmid detection summary",
+  "## Candidate plasmid contig detection",
   "",
-  "| sample_id | consensus_plasmids | circular | detection_tools |",
+  "Calls are candidate selections; single-tool support is not multi-tool consensus. See per-contig evidence_status and consensus_method in the candidate table.",
+  "Cross-sample diversity describes candidate plasmid contigs, not complete plasmids or plasmid families. Internal differential testing is exploratory and disabled by default.",
+  "",
+  "| sample_id | candidate_plasmid_contigs | circular_candidates | supporting_tools |",
   "|---|---|---|---|"
 )
 for (sid in names(samples)) {

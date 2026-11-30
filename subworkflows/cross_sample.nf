@@ -50,12 +50,12 @@ workflow CROSS_SAMPLE {
         ch_stats_done = ch_stats_done.mix(ch_contig_merged, ch_plasmid_merged)
 
         if (params.run_diversity && n_samples >= params.min_diversity_samples) {
-            DIVERSITY(ch_contig_merged, ch_valid_metadata, [file("${moduleDir}/../bin/diversity.R",checkIfExists:true), file("${moduleDir}/../bin/statistics_input_contract.R",checkIfExists:true)])
+            DIVERSITY(ch_plasmid_merged, ch_valid_metadata, [file("${moduleDir}/../bin/diversity.R",checkIfExists:true), file("${moduleDir}/../bin/statistics_input_contract.R",checkIfExists:true)])
             ch_report_events = ch_report_events.mix(reportEvidence([channels: DIVERSITY.out], '11_diversity', 'DIVERSITY'))
             ch_stats_done = ch_stats_done.mix(DIVERSITY.out.metrics, DIVERSITY.out.beta)
         }
         if (params.run_differential_internal && n_groups >= 2) {
-            DIFFERENTIAL_ABUNDANCE(ch_contig_merged, ch_valid_metadata, [file("${moduleDir}/../bin/differential_abundance.R",checkIfExists:true), file("${moduleDir}/../bin/statistics_input_contract.R",checkIfExists:true)])
+            DIFFERENTIAL_ABUNDANCE(ch_plasmid_merged, ch_valid_metadata, [file("${moduleDir}/../bin/differential_abundance.R",checkIfExists:true), file("${moduleDir}/../bin/statistics_input_contract.R",checkIfExists:true)])
             ch_report_events = ch_report_events.mix(reportEvidence([channels: DIFFERENTIAL_ABUNDANCE.out], '11_diversity', 'DIFFERENTIAL_ABUNDANCE'))
             ch_stats_done = ch_stats_done.mix(DIFFERENTIAL_ABUNDANCE.out.results)
         }

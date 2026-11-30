@@ -20,6 +20,8 @@ class DiversitySemanticsTests(unittest.TestCase):
             for row in beta:
                 i=ids.index(row['sample_id'])
                 for j,sid in enumerate(ids):
+                    if not sum(adjusted[i]) or not sum(adjusted[j]):
+                        self.assertEqual(row[sid], 'NA');continue
                     den=sum(adjusted[i])+sum(adjusted[j]);expected=sum(abs(a-b) for a,b in zip(adjusted[i],adjusted[j]))/den if den else 0
                     self.assertAlmostEqual(float(row[sid]),expected,places=6)
             return json.loads((d/'status.json').read_text())

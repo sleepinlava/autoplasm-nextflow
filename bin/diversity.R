@@ -12,17 +12,9 @@
 # --beta-normalization tss scales each sample's coverages to proportions
 # (total-sum scaling) before vegdist, the MetaPhlAn calculate_diversity.R
 # convention; TSS is the recommended practice for relative-abundance-like
-# data. The default "none" preserves the historical raw-coverage behavior.
+# data. The default "tss" compares coverage proportions.
 #
-# vegdist returns NaN for sample pairs whose combined coverage is all-zero
-# (0/0); the Python implementation emitted 0.0 in that case, so NaN values
-# are converted to 0 here to keep the output schema compatible, and a stderr
-# warning lists how many sample pairs were coerced. Per the vegan
-# documentation, empty samples should ideally be removed from the analysis
-# rather than coerced; the coercion is kept for output schema compatibility.
-# A single sample yields a 1x1 beta matrix of 0.000000 instead of an error.
-#
-# Output schemas follow the ``sample_diversity`` standard table.
+# Distances involving zero-total samples are NA, not evidence of similarity.
 
 suppressPackageStartupMessages({
   library(vegan)
@@ -89,10 +81,11 @@ parse_args <- function(argv, spec) {
 
 spec <- list(
   abundance = list(required = TRUE),
+  "feature-column" = list(default = "contig_id"),
   metadata = list(required = TRUE),
   "out-metrics" = list(required = TRUE),
   "out-beta" = list(required = TRUE),
-  "beta-normalization" = list(default = "none"),
+  "beta-normalization" = list(default = "tss"),
   "out-status" = list(required = FALSE)
 )
 opts <- parse_args(commandArgs(trailingOnly = TRUE), spec)
@@ -102,8 +95,15 @@ if (!(beta_norm %in% c("none", "tss"))) {
              "' (choose from 'none', 'tss')"))
 }
 
-ab <- fread(opts$abundance, colClasses = c(sample_id = "character", contig_id = "character"),
-            na.strings = NULL)
+feature_column <- opts[["feature-column"]]
+if (!(feature_column %in% c("contig_id", "plasmid_id"))) die("Unsupported feature column")
+analysis_scope <- if (feature_column == "plasmid_id") "candidate_plasmid_contigs" else "all_assembly_contigs"
+ab <- fread(opts$abundance, colClasses = "character", na.strings = NULL)
+if (!feature_column %in% names(ab)) die("Missing requested feature column; no fallback permitted")
+if (feature_column != "contig_id") {
+  if ("contig_id" %in% names(ab)) die("Ambiguous feature identity columns")
+  setnames(ab, feature_column, "contig_id")
+}
 required <- c("sample_id", "contig_id", "coverage")
 if (!all(required %in% names(ab)))
   die(paste0(opts$abundance, ": missing required columns: ", paste(setdiff(required, names(ab)), collapse = ", ")))
@@ -165,6 +165,7 @@ metrics <- rbindlist(lapply(samples, function(s) data.table(
 )))
 metrics[is.na(group), group := ""]
 
+metrics[, `:=`(analysis_scope = analysis_scope, feature_unit = "exact_sequence_contig", measurement = "coverage", input_table_md5 = unname(tools::md5sum(opts$abundance)))]
 fwrite(metrics, opts[["out-metrics"]], sep = "\t", quote = "auto", na = "")
 
 beta_mat <- site_mat
@@ -173,19 +174,21 @@ if (beta_norm == "tss") {
   beta_mat <- beta_mat / ifelse(rs > 0, rs, 1)
 }
 if (ncol(beta_mat) == 0) {
-  bd <- matrix(0, nrow=length(samples), ncol=length(samples), dimnames=list(samples, samples))
+  bd <- matrix(NA_real_, nrow=length(samples), ncol=length(samples), dimnames=list(samples, samples))
 } else if (nrow(beta_mat) >= 2) {
   bd <- suppressWarnings(as.matrix(vegdist(beta_mat, method = "bray")))
   n_coerced <- sum(is.nan(bd[upper.tri(bd)]))
   if (n_coerced > 0) {
-    cat(sprintf("warning: %d sample pair(s) with all-zero combined coverage; NaN Bray-Curtis coerced to 0.000000\n",
+    cat(sprintf("warning: %d sample pair(s) with all-zero combined coverage; undefined Bray-Curtis retained as NA\n",
                 n_coerced), file = stderr())
   }
-  bd[is.nan(bd)] <- 0
+  bd[is.nan(bd)] <- NA_real_
 } else {
   bd <- matrix(0, nrow = 1L, ncol = 1L,
                dimnames = list(rownames(beta_mat), rownames(beta_mat)))
 }
+bd[!nonempty, ] <- NA_real_
+bd[, !nonempty] <- NA_real_
 beta <- data.frame(sample_id = rownames(bd), bd, check.names = FALSE,
                    stringsAsFactors = FALSE)
 for (j in seq_len(ncol(bd))) beta[[j + 1]] <- sprintf("%.6f", bd[, j])
@@ -194,7 +197,8 @@ write.table(beta, file = opts[["out-beta"]], sep = "\t", quote = FALSE,
 
 if (!is.null(opts[["out-status"]])) {
   jsonlite::write_json(list(status=if (!length(contigs)) "zero_feature_input" else if (all(rowSums(site_mat)==0)) "measured_all_zero" else "measured",
+    analysis_scope=analysis_scope, feature_unit="exact_sequence_contig", measurement="coverage", input_table_md5=unname(tools::md5sum(opts$abundance)),
     sample_ids=as.list(samples), feature_count=length(contigs), zero_samples=as.list(samples[rowSums(site_mat)==0]),
-    alpha_empty_policy="richness/shannon/simpson/pielou0", beta_zero_pair_policy="Bray-Curtis undefined for two zeros; compatibility convention0, not measured similarity",
+    alpha_empty_policy="richness/shannon/simpson/pielou0", beta_zero_pair_policy="Distances involving zero-total samples are NA; no similarity inferred",
     beta_normalization=beta_norm), opts[["out-status"]], auto_unbox=TRUE, pretty=TRUE)
 }

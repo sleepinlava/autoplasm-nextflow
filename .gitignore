@@ -39,6 +39,13 @@ lazygit
 # Local test publication and external-tool scratch output
 /null/
 /blast-log.txt
+.local-dev
 
 # docs/
-tool-audit
+docs/tool-audit
+tool-interface-audit-plan.md
+
+# benchmark workspace and manuscript drafts (kept local)
+/meta_gut
+/paper/
+
