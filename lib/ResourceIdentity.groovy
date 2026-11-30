@@ -15,7 +15,7 @@ import groovy.json.JsonSlurper
  * remain in their original directory input; no per-file staging is required.
  */
 class ResourceIdentity {
-    /** In-JVM memo for repeated captures of an unchanged resource (same launch). */
+    /** In-JVM memo for repeated captures within one launch, keyed by real path. */
     private static final ConcurrentHashMap<String, Map> MEMO = new ConcurrentHashMap<>()
     /** Enumerate through NIO, never glob/line parsing. Follow linked resources
      * (including external targets), but fail closed on cycles, dangling links,
@@ -138,15 +138,17 @@ class ResourceIdentity {
     /** Cached capture: reuse a previously computed content identity when the
      * stat-only fingerprint still matches, so relaunches and resumes do not
      * re-read every resource byte. The cache lives in {@code cacheDir} (one
-     * JSON file per resource real path) plus an in-JVM memo. Cache failures
-     * fall back to a full capture; results are identical either way.
+     * JSON file per resource real path) plus an in-JVM memo keyed by real
+     * path. Repeat captures within one launch skip even the fingerprint walk,
+     * which the capture-through-completion immutability requirement already
+     * forbids from changing. Cache failures fall back to a full capture;
+     * results are identical either way.
      */
     static Map capture(Path root, Path cacheDir) {
         def real = root.toAbsolutePath().normalize().toRealPath()
+        Map memo = MEMO.get(real.toString())
+        if (memo != null) return memo
         String print = fingerprint(root)
-        String memoKey = real.toString() + '@' + print
-        Map hit = MEMO.get(memoKey)
-        if (hit != null) return hit
         Path store = null
         if (cacheDir != null) {
             def key = MessageDigest.getInstance('SHA-256')
@@ -156,7 +158,7 @@ class ResourceIdentity {
                 if (Files.isRegularFile(store)) {
                     def cached = new JsonSlurper().parse(store.toFile())
                     if (cached.fingerprint == print && cached.identity instanceof Map) {
-                        MEMO.put(memoKey, cached.identity)
+                        MEMO.put(real.toString(), cached.identity)
                         return cached.identity
                     }
                 }
@@ -165,7 +167,7 @@ class ResourceIdentity {
             }
         }
         Map identity = capture(root)
-        MEMO.put(memoKey, identity)
+        MEMO.put(real.toString(), identity)
         if (store != null) {
             try {
                 Files.createDirectories(cacheDir)
