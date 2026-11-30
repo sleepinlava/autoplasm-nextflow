@@ -6,12 +6,17 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 
 /** Content identity for declared resources, computed before task-cache lookup.
  * Only a small serializable value is passed into the process. Resource bytes
  * remain in their original directory input; no per-file staging is required.
  */
 class ResourceIdentity {
+    /** In-JVM memo for repeated captures of an unchanged resource (same launch). */
+    private static final ConcurrentHashMap<String, Map> MEMO = new ConcurrentHashMap<>()
     /** Enumerate through NIO, never glob/line parsing. Follow linked resources
      * (including external targets), but fail closed on cycles, dangling links,
      * unreadable entries and special files. Root aliases have the same identity.
@@ -102,5 +107,73 @@ class ResourceIdentity {
         }
         return [schema_version: 1, algorithm: 'sha256-relative-path-size-file-sha256-v1',
                 file_count: paths.size(), bytes: total, sha256: tree.digest().encodeHex().toString()]
+    }
+
+    /** Stat-only fingerprint: relative path, kind, link target, permissions,
+     * size and mtime of every member. No content bytes are read, so this is
+     * cheap on multi-100GB database trees where a full content hash takes
+     * minutes. Used to validate a cached content identity; a content change
+     * that preserves path, size and mtime is not detected, which the
+     * immutability requirement already forbids.
+     */
+    static String fingerprint(Path root) {
+        def base = root.toAbsolutePath().normalize()
+        def paths = entries(root)
+        def digest = MessageDigest.getInstance('SHA-256')
+        for (Path entry : paths.sort { a, b -> base.relativize(a).toString() <=> base.relativize(b).toString() }) {
+            def attrs = Files.readAttributes(entry, BasicFileAttributes)
+            String link = entry != base && Files.isSymbolicLink(entry) ? Files.readSymbolicLink(entry).toString() : ''
+            String kind = Files.isDirectory(entry) ? 'directory' : 'file'
+            String permissions = Files.getPosixFilePermissions(entry).collect { it.name() }.sort().join(',')
+            for (String field : [base.relativize(entry).toString(), kind, link, permissions,
+                                 Long.toString(attrs.size()),
+                                 Long.toString(attrs.lastModifiedTime().toMillis())]) {
+                digest.update(field.getBytes(StandardCharsets.UTF_8))
+                digest.update((byte) 0)
+            }
+        }
+        return digest.digest().encodeHex().toString()
+    }
+
+    /** Cached capture: reuse a previously computed content identity when the
+     * stat-only fingerprint still matches, so relaunches and resumes do not
+     * re-read every resource byte. The cache lives in {@code cacheDir} (one
+     * JSON file per resource real path) plus an in-JVM memo. Cache failures
+     * fall back to a full capture; results are identical either way.
+     */
+    static Map capture(Path root, Path cacheDir) {
+        def real = root.toAbsolutePath().normalize().toRealPath()
+        String print = fingerprint(root)
+        String memoKey = real.toString() + '@' + print
+        Map hit = MEMO.get(memoKey)
+        if (hit != null) return hit
+        Path store = null
+        if (cacheDir != null) {
+            def key = MessageDigest.getInstance('SHA-256')
+            key.update(real.toString().getBytes(StandardCharsets.UTF_8))
+            store = cacheDir.resolve(key.digest().encodeHex().toString() + '.json')
+            try {
+                if (Files.isRegularFile(store)) {
+                    def cached = new JsonSlurper().parse(store.toFile())
+                    if (cached.fingerprint == print && cached.identity instanceof Map) {
+                        MEMO.put(memoKey, cached.identity)
+                        return cached.identity
+                    }
+                }
+            } catch (Exception ignored) {
+                // Unreadable cache: fall through to a full capture.
+            }
+        }
+        Map identity = capture(root)
+        MEMO.put(memoKey, identity)
+        if (store != null) {
+            try {
+                Files.createDirectories(cacheDir)
+                store.toFile().text = JsonOutput.toJson([fingerprint: print, identity: identity])
+            } catch (Exception ignored) {
+                // Best-effort cache; the identity above is authoritative.
+            }
+        }
+        return identity
     }
 }
